@@ -5,7 +5,7 @@
 # Clean:  make clean
 
 SDK   := $(abspath ../../..)
-TOOLS := $(abspath ../../../../shakti-tools/riscv64/bin)
+TOOLS ?= $(abspath ../../../../shakti-tools/riscv64/bin)
 
 CC := $(TOOLS)/riscv64-unknown-elf-gcc
 

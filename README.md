@@ -55,6 +55,8 @@ elsewhere, point the SDK at it (the examples makefiles use the path in
 cd shakti-sdk
 
 # W5500 UDP echo example (recommended target)
+# If the toolchain is not at ../shakti-tools, point at it explicitly:
+#   make -C software/examples/w5500 TOOLS=/path/to/shakti-tools/riscv64/bin
 make -C software/examples w5500
 
 # or, from inside the example folder
