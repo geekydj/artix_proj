@@ -1,0 +1,254 @@
+= W5500 Ethernet on Arty A7-100T / Shakti Vajra
+:toc: left
+:toclevels: 3
+:sectnums:
+:source-highlighter: highlightjs
+
+== Overview
+
+Complete, verified setup for Ethernet on a Digilent Arty A7-100T running the
+Shakti *Vajra* (C-class, RV64IMAC) bitstream, using an external W5500 +
+HR911105A module over SPI.
+
+The on-board RJ45 jack is **not usable**: the bitstream contains no Ethernet MAC,
+so the SDK's `software/examples/eth_test` examples fail with
+`Could not detect phy device`. The W5500 provides the entire TCP/IP stack in
+hardware, so no FPGA rebuild is required.
+
+=== Verified result
+
+[source,text]
+----
+=== W5500 UDP echo ===
+IP 192.168.1.50  UDP port 5000
+W5500 init...
+  VERSIONR = 0x4
+  socket status = 0x22 (expect 0x22)
+Waiting for UDP packets...
+Link UP!
+RX 13 bytes from 192.168.1.10:50233 : "hello from PC"
+  echoed back (packet 1)
+----
+
+== Hardware
+
+=== Board and bitstream
+
+* Board: Digilent Arty A7-100T, FPGA XC7A100T-CSG324
+* Bitstream: `cores/vajra-21042021.bit` (Vivado 2018.3)
+* Core: Shakti C-class, 64-bit, RV64IMAC
+* UART: 19200 8N1 on `/dev/ttyUSB1` (FT2232 interface 01)
+
+=== W5500 module
+
+The module used has:
+
+* W5500 chip (hardware TCP/IP, MAC + PHY)
+* HR911105A RJ45 with integrated magnetics
+* AMS1117-3.3 regulator (silkscreen `117C`) — accepts 5 V input
+* Header pinout (verified from photo):
+
+[source,text]
+----
+SCLK  GND
+SCS   INT
+MOSI  RST
+MISO  GND
+3V3   5V
+----
+
+== Wiring
+
+=== Power
+
+[source,text]
+----
+Arty 5V0  ----> module 5V
+Arty GND  ----> module GND (either GND pin on the module)
+----
+
+Do *not* connect the module's `3V3` pin. The regulator produces it internally
+(measured 3.2 V). Do not power the module from the Arty 3V3 rail.
+
+=== Signals
+
+The SPI signals must use the ChipKit header pins `IO0`..`IO4`, because those are
+the only pins wired to the GPIO controller in this bitstream. The small 2x3
+header labelled `SS/SCLK/MISO/MOSI` is *not connected* in the bitstream.
+
+[cols="1,1,1,2"]
+|===
+|Module pin |Arty pin |FPGA pin |Notes
+
+|MISO |IO0 |V15 |MISO must go to IO0, not IO1
+|MOSI |IO1 |U16 |
+|SCK  |IO2 |P14 |
+|SCS  |IO3 |T11 |active low
+|RST  |IO4 |R12 |active low
+|INT  |-   |-   |not used; the driver polls
+|===
+
+`IO0` is the bottom-most pin of the right column of the *lower-right* ChipKit
+header; `IO1`, `IO2`, ... count upward from there.
+
+=== Cable
+
+Connect the module's RJ45 to a live router/switch, or directly to the PC's
+Ethernet port (`eno1`). A direct connection works because the W5500 supports
+auto-MDIX.
+
+== Key discoveries
+
+[cols="1,3"]
+|===
+|Item |Finding
+
+|GPIO base
+|`0x00040100` (SDK `platform.h`) is correct. `0x020D0000` (master c-class
+address map) is unmapped in this bitstream; reading it raises `mcause=5`.
+
+|Ethernet MAC
+|SDK `eth_driver.c` targets `axi_ethernetlite` at `0x00044000`. That address is
+unmapped here; reads return `0xFFFFFFFF` or fault. The SDK Ethernet examples
+cannot work with this bitstream.
+
+|W5500 SPI control byte
+|Bit 2 is R/W: *0 = read, 1 = write*
+(`_W5500_SPI_READ_ = 0x00`, `_W5500_SPI_WRITE_ = 0x04`). Using `0x04` for reads
+gives all-zero responses.
+
+|MISO/MOSI
+|A swap during bring-up produced all-zero `VERSIONR`. Final wiring is MISO->IO0,
+MOSI->IO1 with the module powered from `5V0`.
+
+|UDP destination
+|The W5500 does *not* reply to the last sender automatically. `Sn_DIPR` and
+`Sn_DPORT` must be written before `CR_SEND`, otherwise echoes go nowhere and the
+PC sees a timeout even though the board reports success.
+|===
+
+== Software layout
+
+[cols="1,3"]
+|===
+|Path |Purpose
+
+|`shakti-sdk/bsp/include/w5500.h` |Driver API (`W5500_DRIVER_VERSION` 1.2.1)
+|`shakti-sdk/bsp/drivers/w5500/w5500.c` |Bit-banged SPI + UDP implementation
+|`shakti-sdk/software/examples/w5500/w5500_udp.c` |UDP echo server (test tool)
+|`shakti-sdk/software/examples/w5500/sensor_app.c` |Periodic telemetry sender
+|`docs/test_all.py` |Automated on-hardware test runner
+|===
+
+Typical use in your own application:
+
+[source,c]
+----
+#include "w5500.h"
+
+uint8_t mac[6] = {0x00,0x08,0xDC,0x11,0x22,0x33};
+uint8_t ip[4]  = {192,168,1,50};
+uint8_t gw[4]  = {192,168,1,1};
+uint8_t sn[4]  = {255,255,255,0};
+
+w5500_init(mac, ip, gw, sn);
+w5500_udp_open(5000);
+w5500_udp_send(buf, len, dest_ip, dest_port);
+----
+
+== Build
+
+[source,bash]
+----
+cd shakti-sdk
+make -C software/examples w5500
+# or
+make -C software/examples/w5500 TOOLS=/path/to/shakti-tools/riscv64/bin
+----
+
+Convert to a raw image for the loader:
+
+[source,bash]
+----
+riscv64-unknown-elf-objcopy -O binary \
+  software/examples/w5500/w5500_udp.shakti \
+  software/examples/w5500/w5500_udp.bin
+----
+
+== Load via OpenOCD telnet
+
+GDB cannot reliably halt this core (Debug Module version 0, `progbufsize=0`), so
+load through OpenOCD's telnet interface:
+
+[source,text]
+----
+reset halt
+load_image /abs/path/software/examples/w5500/w5500_udp.bin 0x80000000
+reg pc 0x80000000
+resume
+----
+
+Open a serial monitor in a separate terminal:
+
+[source,bash]
+----
+sudo python3 -m serial.tools.miniterm /dev/ttyUSB1 19200
+----
+
+NOTE: Opening the serial port resets the board via JP2 (FTDI DTR -> CK_RST).
+Open miniterm *before* loading the program.
+
+== UDP echo test
+
+Board configuration compiled into `w5500_udp.c`:
+
+[cols="1,2"]
+|===
+|IP |192.168.1.50
+|Subnet |255.255.255.0
+|Gateway |192.168.1.1
+|MAC |00:08:DC:11:22:33
+|UDP port |5000
+|===
+
+On the PC, with the module connected directly to `eno1`:
+
+[source,bash]
+----
+sudo ip addr add 192.168.1.10/24 dev eno1
+sudo ip link set eno1 up
+python3 -c 'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(("192.168.1.10",0)); s.settimeout(3); s.sendto(b"HELLO",("192.168.1.50",5000)); print(s.recvfrom(100))'
+----
+
+Expected host output:
+
+[source,text]
+----
+(b'HELLO', ('192.168.1.50', 5000))
+----
+
+If the host times out while the board reports `echoed back`, check that
+`192.168.1.10` is still assigned to `eno1`:
+
+[source,bash]
+----
+ip route get 192.168.1.50      # must say: dev eno1 src 192.168.1.10
+----
+
+== Using this for sensor data
+
+Replace the echo payload with your telemetry buffer. The W5500 handles the whole
+TCP/IP stack in hardware; the firmware only fills a buffer and calls
+`w5500_udp_send()`.
+
+== Limitations
+
+* UDP only. TCP in this minimal driver does not complete a transfer (the socket
+  drops to `SR=0x0` after `SENDOK`); porting the full WIZnet ioLibrary would be
+  required.
+* Static IP only — no DHCP or DNS.
+* Bit-banged SPI: fine for telemetry, not for video.
+* Copper Ethernet is limited to 100 m; deeper borewells need fibre plus media
+  converters.
+* Safety interlocks (E-stop, limit switches) must be hardwired. The network is
+  for telemetry and non-critical commands only.

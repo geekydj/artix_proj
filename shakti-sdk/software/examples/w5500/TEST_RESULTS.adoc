@@ -3,9 +3,15 @@
 
 == Test method
 
-`test_all.py` loaded each binary to `0x80000000` via OpenOCD telnet
+A host-side Python runner loaded each binary to `0x80000000` via OpenOCD telnet
 (`reset halt`, `load_image`, `reg pc`, `resume`) and captured the UART output at
-19200 baud. Run with `sudo python3 test_all.py`.
+19200 baud. The maintained version is `docs/test_all.py` in this repository.
+
+NOTE: The diagnostic binaries in the table below (`w5500_probe`, `gpio_diag`,
+`w5500_modes`, `w5500_stream`, `w5500_addrtest`, `w5500_rsttest`,
+`w5500_matrix`, `sdk_ping_res`) were throwaway bring-up programs. They are not
+part of this repository; only `w5500_udp` and `sensor_app` ship here. The table
+is kept as the record of how the wiring and SPI settings were established.
 
 == Summary
 
@@ -37,19 +43,19 @@ AXI Ethernet-Lite hardware does not exist in this bitstream.
 * Power: module 5V from Arty `5V0`
 * Board IP: `192.168.1.50:5000`
 
-== Git versioning (main SDK project)
+== Git versioning
+
+This directory is part of the multi-repository snapshot published at
+`github.com/geekydj/artix_proj` (mirrored to
+`gitlab.com/arty-group6504949/Arty-project`). The work was developed on the
+following branches of the upstream Shakti SDK checkout:
 
 [source,text]
 ----
-repo:    /media/srmist/New_Volume/work/tools/shakti-sdk
-branch:  w5500-driver
-tag:     v1.0-w5500
-head:    see `git log` on the checked-out branch
-tags:    v1.0-w5500, v1.1-w5500-build, v1.2-w5500-bsp
-driver:  bsp/include/w5500.h + bsp/drivers/w5500/w5500.c (version 1.2.0)
+tags:    v1.0-w5500, v1.1-w5500-build, v1.2-w5500-bsp, v1.2.1-udp-echo
+driver:  bsp/include/w5500.h + bsp/drivers/w5500/w5500.c (version 1.2.1)
 files:   software/examples/w5500/{Makefile,sensor_app.c,w5500_udp.c,TEST_RESULTS.adoc,.gitignore}
 ----
 
-No existing file was changed. The pre-existing modified
-`software/examples/gen_lib/libshakti64.a` in the working tree was not staged or
-committed.
+In the published repository the driver lives in `bsp/`, the examples live in
+`software/examples/w5500/`, and `software/examples/Makefile` builds both.

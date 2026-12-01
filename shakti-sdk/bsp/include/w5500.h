@@ -13,7 +13,7 @@
 #include <stdint.h>
 
 /* Driver version (UDP-only build; TCP excluded because it failed hardware test) */
-#define W5500_DRIVER_VERSION "1.2.0"
+#define W5500_DRIVER_VERSION "1.2.1"
 
 /* ---------- Hardware wiring (fixed by the bitstream) ---------- */
 #define W5500_GPIO_BASE   0x00040100u

@@ -16,9 +16,12 @@ provided by the external W5500 over SPI, which needs no FPGA rebuild.
 | Path | Contents |
 |---|---|
 | `shakti-sdk/` | Shakti SDK: BSP, drivers, examples, linker scripts (see its own `README.md`) |
-| `shakti-sdk/bsp/include/w5500.h` | W5500 driver API, version 1.2.0 (UDP) |
+| `shakti-sdk/bsp/include/w5500.h` | W5500 driver API, version 1.2.1 (UDP) |
 | `shakti-sdk/bsp/drivers/w5500/` | W5500 driver implementation + `VERSION` notes |
 | `shakti-sdk/software/examples/w5500/` | `sensor_app` and `w5500_udp` UDP echo examples |
+| `docs/CONNECTION_GUIDE.adoc` | Wiring, bring-up discoveries, test procedure |
+| `docs/test_all.py` | Automated on-hardware test runner |
+| `docs/GITLAB_MIRROR.adoc` | How the GitLab mirror is set up |
 | `vivado-boards/` | Digilent board definition files used by Vivado |
 | `cores/` | Prebuilt bitstream: `vajra-21042021.bit` and `.mcs` |
 
@@ -35,19 +38,50 @@ Deliberately excluded to keep the repo small:
 - The upstream `.git` history of `shakti-sdk` and `vivado-boards` (they are separate
   repos; this snapshot is a single tree).
 
-## Toolchain
+## Prerequisites
+
+You need these on the host that builds and flashes the board. Everything except
+the toolchain is a normal Linux package.
+
+[cols="1,1,3"]
+|===
+|Requirement |Version tested |Why / notes
+
+|Linux host |Ubuntu 24.04 |Makefiles are GNU make; flashing is POSIX
+|`riscv64-unknown-elf-gcc` |from shakti-tools |Cross-compiler for RV64IMAC
+|`elf2hex` |from shakti-tools |Required by `software/examples/Makefile` for the
+`deploy`/flash image; a plain riscv-gnu-toolchain does *not* provide it
+|`openocd` |0.12.0 |Needs the FTDI config in
+`bsp/third_party/artix7_100t/ftdi.cfg`. Stock 0.12.0 works; older 0.10 builds
+fail on this core (Debug Module version 0)
+|`python3` + `pyserial` |3.8+ |Serial console and `docs/test_all.py`
+|`git` |2.29+ |SHA-1 repo; 2.29 is the floor for modern clone behaviour
+|===
+
+Both `riscv64-unknown-elf-gcc` and `elf2hex` come from **shakti-tools**, so install
+it as a unit:
 
 ```bash
 git clone https://gitlab.com/shaktiproject/software/shakti-tools.git
 cd shakti-tools && git submodule update --init --recursive
-# add to PATH:
 export PATH=$PWD/bin:$PATH
-export RISCV=$PWD
 ```
 
-The makefiles expect `riscv64-unknown-elf-*` on `PATH`. If the toolchain lives
-elsewhere, point the SDK at it (the examples makefiles use the path in
-`software/examples/Makefile`).
+`/dev/ttyUSB1` is root-owned, so the serial console and the flash scripts need
+`sudo`.
+
+Vivado is **only** needed if you intend to rebuild the bitstream from RTL. For
+everything else, `cores/vajra-21042021.bit` is enough.
+
+## Pointing the build at the toolchain
+
+The makefiles expect `riscv64-unknown-elf-*` on `PATH`. The W5500 example also
+accepts an explicit location, which is useful when shakti-tools is not checked
+out next to the SDK:
+
+```bash
+make -C software/examples/w5500 TOOLS=/path/to/shakti-tools/riscv64/bin
+```
 
 ## Build
 
@@ -100,6 +134,19 @@ Serial console: `/dev/ttyUSB1`, **19200 8N1** (`sudo python3 -m serial.tools.min
 
 > Opening the serial port toggles JP2 (FTDI DTR → CK_RST) and **resets the board**.
 > Open miniterm *before* loading the image, then never close it during a test.
+
+### Automated test
+
+`docs/test_all.py` does the whole sequence for you — opens the port, loads each
+image through OpenOCD, probes UDP and checks the console output:
+
+```bash
+sudo python3 docs/test_all.py
+```
+
+It expects OpenOCD already running, the board on `/dev/ttyUSB1`, and the PC on
+`192.168.1.10`. `BOARD_IP`, `HOST_IP`, `PORT` and `BIN_DIR` are environment
+overrides.
 
 ## W5500 wiring (module → Arty A7 ChipKit header)
 

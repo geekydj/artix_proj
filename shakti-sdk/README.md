@@ -39,7 +39,7 @@ The original `software/examples/eth_test/*` examples **do not work** with the
 `0x00044000`, which does not exist in the FPGA design ("Could not detect phy
 device"). Use the external W5500 SPI module instead.
 
-The driver is a proper SDK BSP driver (version **1.2.0**, UDP-only):
+The driver is a proper SDK BSP driver (version **1.2.1**, UDP-only):
 
 - header: `bsp/include/w5500.h`
 - source: `bsp/drivers/w5500/w5500.c`
@@ -133,6 +133,8 @@ Limitations: static IP only (no DHCP/DNS), UDP only in this driver,
 bit-banged SPI speed (suitable for telemetry, not video).
 
 Full documentation and test results:
-`software/examples/w5500/TEST_RESULTS.adoc`, and `CONNECTION_GUIDE.adoc` in
-`/home/srmist/Documents/opencode/artix`.
+
+- `software/examples/w5500/TEST_RESULTS.adoc` — hardware test report
+- `docs/CONNECTION_GUIDE.adoc` — wiring, discoveries and test procedure
+- `docs/test_all.py` — automated on-hardware test runner
 

@@ -1,3 +1,3 @@
-W5500 BSP driver version 1.2.0
+W5500 BSP driver version 1.2.1
 UDP support: full (open/send/recv)
 TCP support: excluded (not working in minimal driver)
