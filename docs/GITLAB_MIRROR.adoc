@@ -1,0 +1,107 @@
+= Mirroring this repository to GitLab
+:toc:
+
+GitHub is the single source of truth. A GitHub Actions workflow
+(`.github/workflows/mirror-to-gitlab.yml`) force-mirrors every branch and tag
+to GitLab after each push, so the GitLab copy is always identical to GitHub.
+
+Never push to the GitLab copy by hand — the next mirror run overwrites it.
+
+== One-time setup
+
+=== 1. Create the empty GitLab project
+
+Create a project on GitLab with the same name, for example
+`gitlab.com/geekydj/artix_proj`.
+
+*Do not* let GitLab initialise it with a README, licence or `.gitignore`.
+The project must be completely empty, otherwise the first mirror push is
+rejected as a non-fast-forward.
+
+=== 2. Add the deploy key (write access)
+
+The mirror authenticates with a dedicated SSH key. Add the *public* half as a
+deploy key:
+
+. GitLab project → *Settings* → *Repository* → *Deploy keys*
+. Title: `github-actions mirror`
+. Key: the public key you were given (`~/.ssh/artix_gitlab_mirror.pub`)
+. Tick *Grant write permissions to this key*
+
+A deploy key is better than a personal access token here: it is scoped to this
+one project and cannot be used to touch anything else in your account.
+
+=== 3. Store the private key as a GitHub secret
+
+GitHub repository → *Settings* → *Secrets and variables* → *Actions* →
+*New repository secret*
+
+[cols="1,3"]
+|===
+| Name | Value
+
+| `GITLAB_SSH_KEY`
+| The complete contents of `~/.ssh/artix_gitlab_mirror`, including the
+`-----BEGIN OPENSSH PRIVATE KEY-----` and `-----END OPENSSH PRIVATE KEY-----`
+lines
+|===
+
+Optional secrets:
+
+[cols="1,3"]
+|===
+| Name | Default | When to set it
+
+| `GITLAB_HOST`
+| `gitlab.com`
+| A self-hosted GitLab instance
+| `GITLAB_REPO`
+| `geekydj/artix_proj`
+| The GitLab project path differs from the GitHub one
+|===
+
+=== 4. Run it once by hand
+
+GitHub → *Actions* → *Mirror to GitLab* → *Run workflow*.
+
+A green run means GitLab now has every branch and tag. Every later push
+mirrors automatically; branch and tag deletions are mirrored too.
+
+== What the mirror does
+
+[source,bash]
+----
+git push --prune --force gitlab \
+  "+refs/remotes/origin/*:refs/heads/*" \
+  "+refs/tags/*:refs/tags/*"
+----
+
+* `--force` — the mirror must be able to overwrite rewritten history
+* `--prune` — branches deleted on GitHub are deleted on GitLab
+* Branches that exist *only* on GitLab are deleted as well. That is the point
+  of a mirror, but it means GitLab must not be used for side work.
+
+== Restoring from the GitLab copy
+
+The GitLab repository is a complete, byte-identical clone, so it can be used
+as a full backup:
+
+[source,bash]
+----
+git clone git@gitlab.com:geekydj/artix_proj.git
+git -C artix_proj log --oneline -3
+git -C artix_proj tag --list
+----
+
+== Known caveats
+
+* *SHA-256 object format.* This repository was created with SHA-256 object
+  hashes instead of the traditional SHA-1. Cloning works with git 2.29+.
+  If the GitLab mirror job fails with `mismatched algorithms` or
+  `sha256` in the error, GitLab does not accept SHA-256 repositories: recreate
+  the GitHub repository as a normal SHA-1 repo (only a few commits of history
+  to replay), then re-run the mirror.
+* *Port 22 blocked.* The workflow runs on GitHub's network and uses port 22,
+  which is fine. Only your local machine needed `ssh.github.com:443`.
+* *Large files.* Every push re-uploads new objects only; the bitstreams
+  (14 MB) are pushed once and then reused.

@@ -1,0 +1,73 @@
+name: Mirror to GitLab
+
+# GitHub is the single source of truth. This workflow force-mirrors every
+# branch and tag to GitLab on each push, so the GitLab copy is always identical.
+#
+# Required repository secrets (Settings -> Secrets and variables -> Actions):
+#   GITLAB_SSH_KEY  private half of the GitLab deploy key (write access)
+# Optional:
+#   GITLAB_HOST     defaults to gitlab.com
+#   GITLAB_REPO     defaults to <this repo's owner/name> (e.g. geekydj/artix_proj)
+#
+# See docs/GITLAB_MIRROR.adoc for setup.
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["**"]
+  delete:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-to-gitlab
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.repository == 'geekydj/artix_proj'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure SSH
+        env:
+          GITLAB_SSH_KEY: ${{ secrets.GITLAB_SSH_KEY }}
+          GITLAB_HOST: ${{ secrets.GITLAB_HOST }}
+        run: |
+          set -euo pipefail
+          host="${GITLAB_HOST:-gitlab.com}"
+          if [ -z "${GITLAB_SSH_KEY:-}" ]; then
+            echo "::notice title=Mirror skipped::GITLAB_SSH_KEY is not set. See docs/GITLAB_MIRROR.adoc"
+            echo "SKIP_MIRROR=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$GITLAB_SSH_KEY" > ~/.ssh/id_mirror
+          chmod 600 ~/.ssh/id_mirror
+          ssh-keyscan -H "$host" >> ~/.ssh/known_hosts 2>/dev/null
+          echo "GIT_SSH_COMMAND=ssh -i ~/.ssh/id_mirror -o IdentitiesOnly=yes" >> "$GITHUB_ENV"
+
+      - name: Push branches and tags to GitLab
+        env:
+          GITLAB_HOST: ${{ secrets.GITLAB_HOST }}
+          GITLAB_REPO: ${{ secrets.GITLAB_REPO }}
+        run: |
+          set -euo pipefail
+          if [ "${SKIP_MIRROR:-0}" = "1" ]; then
+            echo "Mirror skipped: no credentials configured yet."
+            exit 0
+          fi
+          host="${GITLAB_HOST:-gitlab.com}"
+          repo="${GITLAB_REPO:-${{ github.repository }}}"
+          echo "Mirroring to git@${host}:${repo}.git"
+          git remote add gitlab "git@${host}:${repo}.git"
+          git push --prune --force gitlab \
+            "+refs/remotes/origin/*:refs/heads/*" \
+            "+refs/tags/*:refs/tags/*"

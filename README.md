@@ -182,3 +182,13 @@ based on `https://gitlab.com/shaktiproject/software/shakti-sdk`.
 ## License
 
 See `LICENSE`. `shakti-sdk/` and `vivado-boards/` retain their upstream licenses.
+
+## Mirroring to GitLab
+
+GitHub is the single source of truth. `.github/workflows/mirror-to-gitlab.yml`
+force-mirrors every branch and tag to GitLab on each push, giving a complete
+off-site backup and a GitLab copy for collaborators who prefer it.
+
+Setup (one GitLab deploy key + one GitHub secret) is documented in
+`docs/GITLAB_MIRROR.adoc`. Do not push to the GitLab copy by hand — the next
+mirror run overwrites it.
