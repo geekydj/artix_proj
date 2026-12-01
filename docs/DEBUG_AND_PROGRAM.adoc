@@ -1,0 +1,263 @@
+= Programming and Debugging the Arty A7-100T
+:toc: left
+:toclevels: 3
+:sectnums:
+:source-highlighter: highlightjs
+
+== Overview
+
+How to load and single-step code on the Shakti *Vajra* (RV64IMAC) core, and how
+to restore the FPGA when the design has been lost.
+
+Everything below was verified on hardware (December 2026) with:
+
+* Vivado 2018.3 (`hw_server` v2018.3)
+* OpenOCD 0.12.0 (system package) **and** OpenOCD 0.10.0+dev from shakti-tools
+* System `gdb` 15.x (`set architecture riscv:rv64`)
+* Digilent Arty A7-100T, `vajra-21042021.bit`, 50 MHz
+
+NOTE: Earlier revisions of this repository said "GDB cannot reliably halt this
+core". That was wrong. It was a symptom of the FPGA losing its bitstream, not of
+the Debug Module. GDB can halt, load, set breakpoints, step and unwind normally.
+
+== 0. First: is the FPGA programmed?
+
+The bitstream is loaded over JTAG and is **volatile**. A power cycle, or a USB
+re-enumeration (replugging the cable, a hub reset, or the drive being remounted),
+clears it. The board then looks "connected" but is dead.
+
+Symptom - OpenOCD prints the IDCODE but cannot examine the target:
+
+[source,text]
+----
+Info : JTAG tap: riscv.cpu tap/device found: 0x13631093 (mfg: 0x049 (Xilinx), ...)
+Error: Unsupported DTM version 14. (dtmcontrol=0xe)
+Warn : target riscv.cpu.0 examination failed
+Error: Target not examined yet
+----
+
+`0x13631093` is the **XC7A100T's own JTAG IDCODE**. It is present even when the
+fabric is empty, so finding it does not mean the Shakti design is alive.
+`dtmcontrol=0xe` is garbage read through Xilinx `USER1` because there is no
+Shakti debug module behind the tap.
+
+Healthy output looks like this - note `datacount`, `progbufsize` and the hart:
+
+[source,text]
+----
+Info : JTAG tap: riscv.cpu tap/device found: 0x13631093 (mfg: 0x049 (Xilinx), part: 0x3631, ver: 0x1)
+Info : datacount=12 progbufsize=0
+Warn : We won't be able to execute fence instructions on this target. (progbufsize=0, impebreak=0)
+Info : Examined RISC-V core; found 1 harts
+Info :  hart 0: XLEN=64, misa=0x8000000000143105
+----
+
+=== Reprogram the FPGA
+
+[source,bash]
+----
+# from the repository root
+vivado -mode batch -source scripts/program_fpga.tcl
+----
+
+Expected output:
+
+[source,text]
+----
+INFO: [Labtools 27-1435] Device xc7a100t (JTAG device index = 0) is not programmed (DONE status = 0).
+INFO: [Labtools 27-3164] End of startup status: HIGH
+PROGRAMMED: /path/to/cores/vajra-21042021.bit
+----
+
+`End of startup status: HIGH` means DONE went high - the fabric is configured.
+The message *"programmed with a design that has no supported debug core(s)"* is
+normal: it refers to Vivado ILA/debug cores, not the RISC-V Debug Module.
+
+If OpenOCD then complains it cannot claim the FTDI interface, Vivado left its
+hardware server behind:
+
+[source,bash]
+----
+pkill -f hw_server
+----
+
+== 1. Terminal 1 - OpenOCD
+
+Run it **from the SDK root** and use a relative config path. Absolute paths
+break whenever udisks mounts the drive somewhere else (`/media/$USER/...` on
+older Ubuntu, `/run/media/$USER/...` on current Ubuntu).
+
+[source,bash]
+----
+cd shakti-sdk
+openocd -f bsp/third_party/artix7_100t/ftdi.cfg
+----
+
+Both OpenOCD builds work: the system 0.12.0 package and the 0.10.0+dev binary
+shipped in shakti-tools. The `DEPRECATED!` lines in the config are harmless.
+
+Keep this terminal open. It serves GDB on `:3333` and the telnet console on
+`:4444`.
+
+== 2. Terminal 2 - serial console
+
+Open this **before** loading anything: opening `/dev/ttyUSB1` toggles DTR, which
+is wired to `CK_RST` through JP2 and resets the board.
+
+[source,bash]
+----
+sudo python3 -m serial.tools.miniterm /dev/ttyUSB1 19200
+----
+
+Exit with kbd:[Ctrl+]]. If nothing appears when the program runs, check the baud
+rate (19200 8N1) and that JP2 is fitted.
+
+== 3. Terminal 3 - GDB
+
+=== Which gdb
+
+Use the **system** `gdb`. The `riscv64-unknown-elf-gdb` inside shakti-tools is
+linked against `libncursesw.so.5`, which current distributions no longer ship:
+
+[source,text]
+----
+error while loading shared libraries: libncursesw.so.5: cannot open shared object file
+----
+
+The system gdb understands the target when told the architecture explicitly:
+
+[source,text]
+----
+$ gdb
+(gdb) set architecture riscv:rv64
+The target architecture is set to "riscv:rv64".
+----
+
+=== Load and run
+
+[source,text]
+----
+(gdb) set architecture riscv:rv64
+(gdb) set remotetimeout 20
+(gdb) target extended-remote :3333
+(gdb) file software/examples/uart_applns/hello/output/hello.shakti
+(gdb) monitor halt
+(gdb) load
+(gdb) break main
+(gdb) continue
+----
+
+Verified session:
+
+[source,text]
+----
+(gdb) load
+Loading section .text.init, size 0xdc   lma 0x80000000
+Loading section .text,      size 0x363a lma 0x800000e0
+Loading section .rodata,    size 0xf68  lma 0x80003720
+Loading section .sdata,     size 0x38   lma 0x80004688
+Start address 0x0000000080000000, load size 18102
+Transfer rate: 39 KB/sec, 4525 bytes/write.
+Breakpoint 1 at 0x8000299c
+(gdb) continue
+Breakpoint 1, 0x000000008000299c in main ()
+(gdb) bt
+#0  0x000000008000299c in main ()
+----
+
+`load` starts the program at the reset vector; you do not need a separate
+`reg pc` step. `monitor halt` is only needed if the core is already running.
+
+=== Source-level stepping needs -g
+
+The examples are built **without** debug info, so `next`, `step` and
+`break file.c:line` cannot work until you rebuild with `DEBUG=DEBUG`:
+
+[source,bash]
+----
+cd shakti-sdk
+make software PROGRAM=hello TARGET=vajra DEBUG=DEBUG
+----
+
+`DEBUG=DEBUG` adds `-g` (see `software/examples/Makefile`). Confirm the ELF has
+the sections:
+
+[source,bash]
+----
+riscv64-unknown-elf-readelf -S output/hello.shakti | grep debug
+----
+
+Verified once debug info is present:
+
+[source,text]
+----
+(gdb) break hello.c:36
+Breakpoint 1 at 0x8000298c: file ./hello.c, line 36.
+(gdb) continue
+Breakpoint 1, main () at ./hello.c:36
+36          printf ("Hello World !\n");
+(gdb) next
+37          while(1);
+(gdb) bt
+#0  main () at ./hello.c:37
+----
+
+Without `-g`, instruction-level stepping still works: `si` moves one machine
+instruction and `info registers pc` shows where you are.
+
+=== Useful commands
+
+[cols="1,3"]
+|===
+|Command |Effect
+
+|`load` |Write the ELF to memory and set PC to the entry point
+|`continue` / `c` |Run until a breakpoint
+|`si` |Step one machine instruction (works without `-g`)
+|`next` / `step` |Step one source line (requires `-g`)
+|`break <sym>` / `break file.c:line` |Software breakpoint
+|`bt` |Backtrace
+|`compare-sections` |Verify loaded memory matches the ELF
+|`info registers pc` |Current PC
+|`monitor reset halt` |Reset and stop at the reset vector
+|===
+
+== 4. Alternative - load over OpenOCD telnet
+
+No GDB, no debug info needed. Useful for scripted loading.
+
+[source,bash]
+----
+riscv64-unknown-elf-objcopy -O binary \
+  software/examples/w5500/w5500_udp.shakti \
+  software/examples/w5500/w5500_udp.bin
+
+telnet localhost 4444
+----
+
+[source,text]
+----
+reset halt
+load_image /abs/path/w5500_udp.bin 0x80000000
+reg pc 0x80000000
+resume
+----
+
+== Limitations of this Debug Module
+
+[source,text]
+----
+Info : datacount=12 progbufsize=0
+----
+
+* `progbufsize=0` - OpenOCD cannot execute fence instructions from the debug
+  buffer. It warns that memory may appear inconsistent: a load right after a
+  store can show the stale value. Do not trust a single memory read when
+  debugging cache/flush-sensitive code.
+* Hardware trigger breakpoints are limited; GDB falls back to software
+  breakpoints (an `ebreak` patched into RAM), which is why breakpoints in ROM
+  or in code you have not loaded will fail.
+* `monitor reset halt` resets the core, not the FPGA. The bitstream stays until
+  power is lost.
+* Opening the serial port resets the board. Keep miniterm open for the whole
+  session.

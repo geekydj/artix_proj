@@ -20,6 +20,8 @@ provided by the external W5500 over SPI, which needs no FPGA rebuild.
 | `shakti-sdk/bsp/drivers/w5500/` | W5500 driver implementation + `VERSION` notes |
 | `shakti-sdk/software/examples/w5500/` | `sensor_app` and `w5500_udp` UDP echo examples |
 | `docs/CONNECTION_GUIDE.adoc` | Wiring, bring-up discoveries, test procedure |
+| `docs/DEBUG_AND_PROGRAM.adoc` | FPGA reprogramming, GDB/OpenOCD workflow, debug limitations |
+| `scripts/program_fpga.tcl` | Reprogram the FPGA over JTAG (Vivado 2018.3) |
 | `docs/test_all.py` | Automated on-hardware test runner |
 | `docs/GITLAB_MIRROR.adoc` | How the GitLab mirror is set up |
 | `vivado-boards/` | Digilent board definition files used by Vivado |
@@ -52,8 +54,8 @@ the toolchain is a normal Linux package.
 |`elf2hex` |from shakti-tools |Required by `software/examples/Makefile` for the
 `deploy`/flash image; a plain riscv-gnu-toolchain does *not* provide it
 |`openocd` |0.12.0 |Needs the FTDI config in
-`bsp/third_party/artix7_100t/ftdi.cfg`. Stock 0.12.0 works; older 0.10 builds
-fail on this core (Debug Module version 0)
+`bsp/third_party/artix7_100t/ftdi.cfg`. Both the system 0.12.0 package and
+the 0.10.0+dev build in shakti-tools work
 |`python3` + `pyserial` |3.8+ |Serial console and `docs/test_all.py`
 |`git` |2.29+ |SHA-1 repo; 2.29 is the floor for modern clone behaviour
 |===
@@ -115,8 +117,38 @@ riscv64-unknown-elf-objcopy -O binary \
 
 ## Load and run
 
-GDB cannot reliably halt this core (Debug Module version 0), so use OpenOCD's
-telnet console:
+Two options. GDB works on this core (it halts, loads, sets breakpoints and
+steps), but it needs the **system** `gdb`: the `riscv64-unknown-elf-gdb` shipped
+in shakti-tools is linked against `libncursesw.so.5`, which current
+distributions no longer provide.
+
+GDB:
+
+```bash
+cd shakti-sdk
+# terminal 1
+openocd -f bsp/third_party/artix7_100t/ftdi.cfg
+# terminal 2
+gdb
+```
+
+```
+(gdb) set architecture riscv:rv64
+(gdb) target extended-remote :3333
+(gdb) file software/examples/w5500/w5500_udp.shakti
+(gdb) monitor halt
+(gdb) load
+(gdb) continue
+```
+
+Source-level stepping (`next`, `break file.c:line`) needs debug info, so build
+with `DEBUG=DEBUG`:
+
+```bash
+make software PROGRAM=hello TARGET=vajra DEBUG=DEBUG
+```
+
+OpenOCD telnet (no GDB, no debug info):
 
 ```bash
 openocd -f bsp/third_party/artix7_100t/ftdi.cfg &
@@ -129,6 +161,11 @@ load_image /abs/path/w5500_udp.bin 0x80000000
 reg pc 0x80000000
 resume
 ```
+
+> If OpenOCD reports `Unsupported DTM version 14` the FPGA has lost its
+> bitstream (a power cycle or USB replug clears it). Reprogram it with
+> `vivado -mode batch -source scripts/program_fpga.tcl`. See
+> `docs/DEBUG_AND_PROGRAM.adoc`.
 
 Serial console: `/dev/ttyUSB1`, **19200 8N1** (`sudo python3 -m serial.tools.miniterm /dev/ttyUSB1 19200`).
 
