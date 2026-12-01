@@ -87,10 +87,24 @@ git push --mirror
 ----
 
 The workflow does not use `actions/checkout`. That action runs `git init`
-(SHA-1) and then fetches, which fails on this repository because it uses the
-SHA-256 object format (`fatal: mismatched algorithms: client sha1; server
-sha256`). A plain `git clone --mirror` negotiates the format correctly, so the
-mirror keeps its own clone and pushes from there.
+(SHA-1) and then fetches, so it cannot handle a repository whose object format
+differs from the runner's default. A plain `git clone --mirror` negotiates the
+format correctly, so the mirror keeps its own clone and pushes from there.
+This also keeps the workflow working if the repository format ever changes
+again.
+
+=== Object format: this repo is SHA-1
+
+The repository was originally SHA-256, which caused two failures:
+
+* `actions/checkout` failed with `fatal: mismatched algorithms: client sha1; server sha256`
+* GitLab rejected every push with `fatal: the receiving end does not support
+  this repository's hash algorithm` — GitLab does not accept SHA-256
+  repositories
+
+It was recreated as SHA-1 on 2026-12-01 and the history re-imported with
+`git fast-export | git fast-import`. Keep new repositories SHA-1 unless GitLab
+adds SHA-256 support.
 
 `git push --mirror` force-updates every ref and prunes refs that no longer exist
 on GitHub, so deletions propagate.
@@ -122,10 +136,10 @@ permissions.
 | `You are not allowed to force push code to a protected branch`
 | `main` is still protected in GitLab. Do step 2.
 
-| `mismatched algorithms`
-| GitLab rejected the SHA-256 object format. GitLab support for SHA-256
-repositories is limited; if this happens, recreate the GitHub repo as SHA-1
-(4 commits to replay) and re-run.
+| `mismatched algorithms` or `does not support this repository's hash algorithm`
+| GitHub repo is SHA-256 and GitLab only accepts SHA-1. Recreate the GitHub
+repo as SHA-1 and re-import history (see "Object format" above). This repo is
+already SHA-1, so it should not recur.
 
 | `remote rejected ... non-fast-forward`
 | The GitLab project was initialised with a README. Either delete that project
