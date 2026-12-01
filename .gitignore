@@ -1,0 +1,27 @@
+# --- build artifacts ---
+*.o
+*.d
+*.shakti
+*.dump
+*.elf
+*.bin
+*.mem
+*.hex
+
+# --- exceptions: prebuilt libraries that ship with the SDK ---
+!shakti-sdk/software/examples/gen_lib/*.o
+!shakti-sdk/software/examples/gen_lib/*.a
+!shakti-sdk/software/examples/gen_lib/*.shakti
+!shakti-sdk/software/projects/gen_lib/*.o
+!shakti-sdk/software/projects/gen_lib/*.a
+!shakti-sdk/software/projects/gen_lib/*.shakti
+
+# --- exceptions: bitstreams ---
+!cores/*.bit
+!cores/*.mcs
+
+# --- editor / OS noise ---
+.vscode/
+.idea/
+*~
+.DS_Store

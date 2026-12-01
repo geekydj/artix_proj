@@ -1,0 +1,55 @@
+= Hardware test results — W5500 / Arty A7-100T
+:toc: left
+
+== Test method
+
+`test_all.py` loaded each binary to `0x80000000` via OpenOCD telnet
+(`reset halt`, `load_image`, `reg pc`, `resume`) and captured the UART output at
+19200 baud. Run with `sudo python3 test_all.py`.
+
+== Summary
+
+[cols="1,1,3"]
+|===
+|Program |Result |Key output
+
+|`w5500_probe.bin` |PASS |VERSIONR = 0x4, PHYCFGR = 0xba, IMR = 0xa5
+|`gpio_diag.bin` |PASS |IO1-IO4 toggle 0x0 <-> 0x1e
+|`w5500_modes.bin` |PASS |mode search completed
+|`w5500_stream.bin` |PASS |raw MISO stream captured
+|`w5500_addrtest.bin` |PASS |register address test completed
+|`w5500_rsttest.bin` |PASS |RST/RW polarity test completed
+|`w5500_matrix.bin` |PASS |CS=LO-active, RSTrel=HIGH, RW=0x0 -> VERSIONR=0x4
+|`sensor_app.bin` |PASS |VERSIONR=0x4, UDP socket open, TX telemetry #0
+|`sdk_ping_res.bin` |PASS |"Could not detect phy device" (expected failure)
+|`w5500_udp.bin` |PASS |socket 0x22, Link UP!
+|===
+
+Important: `sdk_ping_res.bin` "PASS" means it behaved as *predicted* — its
+AXI Ethernet-Lite hardware does not exist in this bitstream.
+
+== Final working configuration
+
+* GPIO base: `0x00040100`
+* SPI: mode 0, CS active low, RST released high
+* W5500 control byte: bit2 = 0 for READ, 1 for WRITE
+* Wiring: MISO->IO0, MOSI->IO1, SCK->IO2, SCS->IO3, RST->IO4
+* Power: module 5V from Arty `5V0`
+* Board IP: `192.168.1.50:5000`
+
+== Git versioning (main SDK project)
+
+[source,text]
+----
+repo:    /media/srmist/New_Volume/work/tools/shakti-sdk
+branch:  w5500-driver
+tag:     v1.0-w5500
+head:    see `git log` on the checked-out branch
+tags:    v1.0-w5500, v1.1-w5500-build, v1.2-w5500-bsp
+driver:  bsp/include/w5500.h + bsp/drivers/w5500/w5500.c (version 1.2.0)
+files:   software/examples/w5500/{Makefile,sensor_app.c,w5500_udp.c,TEST_RESULTS.adoc,.gitignore}
+----
+
+No existing file was changed. The pre-existing modified
+`software/examples/gen_lib/libshakti64.a` in the working tree was not staged or
+committed.
