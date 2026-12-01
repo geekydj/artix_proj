@@ -68,6 +68,8 @@ jobs:
         env:
           GITLAB_HOST: ${{ secrets.GITLAB_HOST }}
           GITLAB_REPO: ${{ secrets.GITLAB_REPO }}
+          # GITHUB_TOKEN is not exported automatically; declare it explicitly.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           host="${GITLAB_HOST:-gitlab.com}"
