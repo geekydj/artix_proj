@@ -1,13 +1,19 @@
 name: Mirror to GitLab
 
 # GitHub is the single source of truth. This workflow force-mirrors every
-# branch and tag to GitLab on each push, so the GitLab copy is always identical.
+# branch and tag to GitLab on each push, so the GitLab copy stays identical
+# and can be used as a full backup.
+#
+# Deliberately does NOT use actions/checkout: that action runs `git init`
+# (SHA-1) and then fetches, which fails on this repository because it uses
+# the SHA-256 object format ("mismatched algorithms"). A plain `git clone
+# --mirror` handles either format, so the mirror is its own clone.
 #
 # Required repository secrets (Settings -> Secrets and variables -> Actions):
 #   GITLAB_SSH_KEY  private half of the GitLab deploy key (write access)
 # Optional:
 #   GITLAB_HOST     defaults to gitlab.com
-#   GITLAB_REPO     defaults to <this repo's owner/name> (e.g. geekydj/artix_proj)
+#   GITLAB_REPO     defaults to geekydj/artix_proj
 #
 # See docs/GITLAB_MIRROR.adoc for setup.
 
@@ -30,23 +36,26 @@ jobs:
     if: github.repository == 'geekydj/artix_proj'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout full history
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Check credentials
+        id: creds
+        env:
+          GITLAB_SSH_KEY: ${{ secrets.GITLAB_SSH_KEY }}
+        run: |
+          if [ -z "${GITLAB_SSH_KEY:-}" ]; then
+            echo "::notice title=Mirror skipped::GITLAB_SSH_KEY is not set. See docs/GITLAB_MIRROR.adoc"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Configure SSH
+        if: steps.creds.outputs.ready == 'true'
         env:
           GITLAB_SSH_KEY: ${{ secrets.GITLAB_SSH_KEY }}
           GITLAB_HOST: ${{ secrets.GITLAB_HOST }}
         run: |
           set -euo pipefail
           host="${GITLAB_HOST:-gitlab.com}"
-          if [ -z "${GITLAB_SSH_KEY:-}" ]; then
-            echo "::notice title=Mirror skipped::GITLAB_SSH_KEY is not set. See docs/GITLAB_MIRROR.adoc"
-            echo "SKIP_MIRROR=1" >> "$GITHUB_ENV"
-            exit 0
-          fi
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           printf '%s\n' "$GITLAB_SSH_KEY" > ~/.ssh/id_mirror
@@ -54,20 +63,23 @@ jobs:
           ssh-keyscan -H "$host" >> ~/.ssh/known_hosts 2>/dev/null
           echo "GIT_SSH_COMMAND=ssh -i ~/.ssh/id_mirror -o IdentitiesOnly=yes" >> "$GITHUB_ENV"
 
-      - name: Push branches and tags to GitLab
+      - name: Mirror all branches and tags
+        if: steps.creds.outputs.ready == 'true'
         env:
           GITLAB_HOST: ${{ secrets.GITLAB_HOST }}
           GITLAB_REPO: ${{ secrets.GITLAB_REPO }}
         run: |
           set -euo pipefail
-          if [ "${SKIP_MIRROR:-0}" = "1" ]; then
-            echo "Mirror skipped: no credentials configured yet."
-            exit 0
-          fi
           host="${GITLAB_HOST:-gitlab.com}"
           repo="${GITLAB_REPO:-${{ github.repository }}}"
-          echo "Mirroring to git@${host}:${repo}.git"
-          git remote add gitlab "git@${host}:${repo}.git"
-          git push --prune --force gitlab \
-            "+refs/remotes/origin/*:refs/heads/*" \
-            "+refs/tags/*:refs/tags/*"
+          echo "Mirroring github.com/${GITHUB_REPOSITORY} -> git@${host}:${repo}.git"
+
+          # Full mirror clone (works for SHA-1 and SHA-256 repositories alike).
+          git clone --mirror \
+            "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            mirror.git
+
+          cd mirror.git
+          git remote set-url --push origin "git@${host}:${repo}.git"
+          # --mirror force-updates every ref and prunes refs deleted on GitHub.
+          git push --mirror
